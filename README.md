@@ -23,8 +23,9 @@ feedback-analytics/
 │   ├── main.py            # FastAPI server
 │   ├── storage.py         # persistensi SQLite
 │   ├── preprocessing.py  # Text preprocessing
-│   ├── sentiment_model.py # IndoBERT sentiment analysis
-│   ├── category_model.py  # LLaMA 3 category classification
+│   ├── sentiment_model.py # RoBERTa Indonesia untuk sentimen
+│   ├── category_model.py  # mDeBERTa untuk kategori layanan
+│   ├── facial_expression_model.py # ViT untuk ekspresi wajah
 │   └── requirements.txt   # Python dependencies
 ├── package.json
 └── README.md
@@ -34,7 +35,14 @@ feedback-analytics/
 
 ### Menjalankan dengan Docker
 
-Docker menjalankan frontend dan backend sebagai satu stack:
+Untuk RTX 4070 SUPER 12 GB, aktifkan backend CUDA dengan Docker Desktop yang
+menggunakan WSL 2.
+
+```powershell
+docker compose -f compose.yaml -f compose.gpu.yaml up --build
+```
+
+Untuk menjalankan backend dengan CPU, gunakan konfigurasi standar.
 
 ```bash
 docker compose up --build
@@ -64,21 +72,27 @@ Jika ingin memakai token Hugging Face, buat file `.env` di folder project:
 HF_TOKEN=token_anda
 ```
 
-### Integrasi LM Studio / Bionic
+### Chatbot admin di LM Studio / Bionic
 
-Chatbot menggunakan OpenAI-compatible API dari LM Studio. Atur server LM Studio aktif
-di port `1234`, muat model `recursivesi/flint`, dan biarkan **Just-in-time model loading**
-aktif. Compose menghubungkan container ke host melalui `host.docker.internal`.
+Gunakan Qwen2.5-7B-Instruct versi GGUF `Q4_K_M` dengan konteks 4.096 token.
+Bobotnya sekitar 4,68 GB dan pengaturan ini menyisakan ruang untuk cache konteks
+serta model backend di VRAM 12 GB. Unduh varian `Q4_K_M` dari
+[repositori model LM Studio](https://huggingface.co/lmstudio-community/Qwen2.5-7B-Instruct-GGUF).
 
-Pengaturan bawaan:
+Aktifkan server lokal pada port 1234 dan gunakan ID API `qwen2.5-7b-instruct`.
+Jika `lms` tersedia, jalankan perintah berikut setelah model diunduh.
 
-```env
-LM_STUDIO_BASE_URL=http://host.docker.internal:1234/v1
-LM_STUDIO_MODEL=recursivesi/flint
+```powershell
+lms ls
+lms load qwen2.5-7b-instruct --identifier qwen2.5-7b-instruct --context-length 4096 --gpu max
+lms server start --port 1234 --bind 127.0.0.1
 ```
 
-Jika model yang dimuat berbeda, ubah `LM_STUDIO_MODEL` di file `.env`, lalu jalankan
-ulang `docker compose up -d`.
+Jika CLI menawarkan beberapa model, pilih `qwen2.5-7b-instruct` (4,36 GiB).
+Jika ID API berbeda, set `LM_STUDIO_MODEL` di `.env` root untuk Docker atau di
+`backend/.env` untuk Python lokal. Compose menghubungi server melalui
+`http://host.docker.internal:1234/v1`. Python lokal menggunakan
+`http://localhost:1234/v1`.
 
 ### Alur umpan balik pengguna dan chatbot admin
 
@@ -88,21 +102,33 @@ sentimen teks dan kategori layanan. Foto tidak disimpan permanen. Pengguna tidak
 chatbot; chatbot analisis hanya tersedia di area admin. Hasil analisis dari form publik saat ini
 hanya ditampilkan dan belum disimpan sebagai data umpan balik.
 
+Foto dari kamera tampil polos dengan label ekspresi Negatif, Netral, atau Positif.
+Setelah **Analisis Umpan Balik**, browser menyesuaikan ekspresi pada pratinjau dengan
+sentimen teks dan menambahkan efek transparan sehingga latar foto masih terlihat.
+Tombol **Lihat Foto Asli** mengembalikan foto polos. Browser membuat pratinjau dengan
+MediaPipe Face Landmarker, Canvas, dan CSS.
+Bobot Face Landmarker disajikan dari `public/models/face_landmarker.task` dengan
+lisensi [Apache 2.0](public/models/LICENSE.txt).
+[MediaPipe Face Landmarker](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)
+
 ### 1. Install Frontend Dependencies
 
 ```bash
 npm install
 ```
 
-### 2. Setup Backend Python
+### 2. Setup Backend Python di Windows dengan CUDA
 
-```bash
+```powershell
 cd backend
-python -m venv venv
-venv\Scripts\activate  # Windows
-# source venv/bin/activate  # Linux/Mac
-pip install -r requirements.txt
+py -3.12 -m venv venv
+.\venv\Scripts\python.exe -m pip install torch==2.6.0+cu124 --index-url https://download.pytorch.org/whl/cu124
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -c "import torch; print(torch.version.cuda, torch.cuda.is_available())"
 ```
+
+CUDA siap jika perintah terakhir menampilkan `12.4 True`. Lihat
+[setup backend](backend/README.md) untuk konfigurasi CPU dan model.
 
 ### 3. Start Backend Server
 
@@ -158,6 +184,18 @@ ganti dengan autentikasi backend sebelum deployment produksi.
 Label sentimen/kategori dari dataset dipertahankan jika tersedia; model hanya
 memprediksi label yang tidak disertakan.
 
+| Tugas | Model bawaan |
+| --- | --- |
+| Sentimen teks | `w11wo/indonesian-roberta-base-sentiment-classifier`, dilatih untuk sentimen bahasa Indonesia |
+| Kategori layanan | `MoritzLaurer/mDeBERTa-v3-base-mnli-xnli`, memilih satu dari tujuh kategori dengan zero-shot NLI |
+| Ekspresi wajah | ViT `dima806/facial_emotions_image_detection` dengan lapisan tiga kelas Negatif, Netral, dan Positif yang dilatih dengan anotasi FER+ |
+| Chatbot admin | `Qwen2.5-7B-Instruct Q4_K_M` melalui LM Studio / Bionic |
+
+Ketiga model backend dimuat saat pertama dibutuhkan dan memakai CUDA jika
+tersedia. Cek status dan perangkat masing-masing di `GET /health`. Model teks
+memakai FP16 di CUDA dan FP32 di CPU. Prediksi sentimen dan kategori masih
+perlu divalidasi terhadap komentar PCR yang sudah diperiksa oleh manusia.
+
 ### Backend API Endpoints
 
 - `GET /` - API info
@@ -174,11 +212,6 @@ API Documentation: http://localhost:8000/docs
 
 - Dashboard dan chatbot statistik hanya menggunakan hasil impor yang tersimpan; sebelum impor, tampilan data kosong.
 - File CSV/Excel memerlukan kolom komentar dan tahun (nama kolom tidak peka kapitalisasi, termasuk `komentar`/`tahun`). Label `label_sentimen` dan `kategori_layanan` yang tersedia dipertahankan, bersama metadata metode dan status verifikasinya; label tersebut tidak diklasifikasikan ulang.
-- Jika label sumber tidak disediakan, backend memakai model untuk memprediksi label yang hilang. Checkpoint model sentimen/kategori belum fine-tuned, jadi prediksi tersebut perlu divalidasi.
 - Mengimpor file dengan isi yang sama tidak menggandakan record.
 - Data komentar bersifat sensitif dan disimpan pada SQLite lokal; lindungi file database serta volume backup.
 - API data belum memiliki autentikasi backend. Jangan mengekspos backend ke jaringan publik sebelum autentikasi server diterapkan.
-- Model sentimen/kategori saat ini belum memakai checkpoint fine-tuned; validasi dan fine-tuning diperlukan sebelum memakai prediksinya sebagai hasil penelitian.
-- Model IndoBERT dan LLaMA 3 akan di-download otomatis saat pertama kali backend dijalankan
-- Backend memiliki fallback rule-based jika model gagal di-load
-- Untuk menggunakan LLaMA 3 penuh, pastikan GPU tersedia dan cukup VRAM

@@ -5,9 +5,10 @@ ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu \
-    && grep -v '^torch==' requirements.txt > requirements.cpu.txt \
-    && pip install --no-cache-dir -r requirements.cpu.txt
+ARG PYTORCH_VARIANT=cpu
+RUN pip install --no-cache-dir -r requirements.txt \
+    --extra-index-url "https://download.pytorch.org/whl/${PYTORCH_VARIANT}" \
+    "torch==2.6.0+${PYTORCH_VARIANT}"
 
 COPY . .
 EXPOSE 8000

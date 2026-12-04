@@ -17,11 +17,16 @@ services:
     ports:
       - "127.0.0.1:8001:8000"
     environment:
-      USE_SENTIMENT_GPU: "false"
-      USE_LLM_GPU: "false"
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-8}
+      SENTIMENT_MODEL: ${SENTIMENT_MODEL:-}
+      CATEGORY_MODEL: ${CATEGORY_MODEL:-}
+      FACIAL_EXPRESSION_MODEL: ${FACIAL_EXPRESSION_MODEL:-}
+      USE_SENTIMENT_GPU: "${USE_SENTIMENT_GPU:-true}"
+      USE_CATEGORY_GPU: "${USE_CATEGORY_GPU:-true}"
+      USE_FACE_GPU: "${USE_FACE_GPU:-true}"
       HF_TOKEN: ${HF_TOKEN:-}
       LM_STUDIO_BASE_URL: ${LM_STUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
-      LM_STUDIO_MODEL: ${LM_STUDIO_MODEL:-recursivesi/flint}
+      LM_STUDIO_MODEL: ${LM_STUDIO_MODEL:-qwen2.5-7b-instruct}
       FEEDBACK_DB_PATH: /app/data/feedback.sqlite3
       CORS_ORIGINS: "http://localhost:8081,http://127.0.0.1:8081"
     volumes:

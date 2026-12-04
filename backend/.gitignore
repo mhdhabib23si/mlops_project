@@ -43,3 +43,5 @@ sample_data.csv
 models/
 *.bin
 *.safetensors
+!checkpoints/facial_expression_sad_neutral.safetensors
+!checkpoints/facial_expression_sentiment.safetensors

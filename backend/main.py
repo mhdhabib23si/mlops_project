@@ -26,30 +26,14 @@ logger = logging.getLogger(__name__)
 
 # Initialize preprocessor
 preprocessor = TextPreprocessor()
+DEFAULT_CHAT_MODEL = "qwen2.5-7b-instruct"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Lifespan context manager to load ML models on startup
+    Inisialisasi penyimpanan. Model dimuat saat pertama dibutuhkan.
     """
     initialize_database()
-    logger.info("Loading ML models...")
-    try:
-        # Load sentiment analyzer (IndoBERT)
-        logger.info("Loading IndoBERT model for sentiment analysis...")
-        sentiment_analyzer.load_model()
-        logger.info("IndoBERT model loaded successfully")
-
-        # Load category classifier (LLaMA 3)
-        logger.info("Loading LLaMA 3 model for category classification...")
-        category_classifier.load_model()
-        logger.info("LLaMA 3 model loaded successfully")
-
-        logger.info("All ML models loaded successfully")
-    except Exception as e:
-        logger.warning(f"Error loading ML models: {e}")
-        logger.warning("Using rule-based fallback for predictions")
-
     yield
 
     # Cleanup on shutdown
@@ -57,7 +41,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Feedback Analytics API",
-    description="API untuk analisis umpan balik mahasiswa PCR dengan IndoBERT dan LLaMA 3",
+    description="API untuk analisis sentimen, kategori layanan, dan ekspresi wajah",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -252,6 +236,12 @@ def read_uploaded_dataset(filename: str, contents: bytes) -> pd.DataFrame:
 
     return dataframe
 
+
+def _analyze_text(text: str) -> tuple[dict, dict]:
+    cleaned_text = preprocessor.clean_text(text)
+    return sentiment_analyzer.predict(cleaned_text), category_classifier.predict(cleaned_text)
+
+
 @app.get("/")
 async def root():
     return {
@@ -274,7 +264,13 @@ async def root():
 async def health_check():
     return {
         "status": "healthy",
-        "service": "feedback-analytics-api"
+        "service": "feedback-analytics-api",
+        "models": {
+            "sentiment": sentiment_analyzer.status(),
+            "category": category_classifier.status(),
+            "facial_expression": facial_expression_analyzer.status(),
+            "chat": {"model": os.getenv("LM_STUDIO_MODEL") or DEFAULT_CHAT_MODEL},
+        },
     }
 
 @app.post("/api/analyze")
@@ -283,14 +279,7 @@ async def analyze_comment(request: CommentRequest):
     Analisis satu komentar untuk sentimen dan kategori
     """
     try:
-        # Preprocess text
-        cleaned_text = preprocessor.preprocess(request.text)
-
-        # Predict sentiment
-        sentiment_result = sentiment_analyzer.predict(cleaned_text)
-
-        # Predict category
-        category_result = category_classifier.predict(cleaned_text)
+        sentiment_result, category_result = await asyncio.to_thread(_analyze_text, request.text)
 
         return CommentResponse(
             text=request.text,
@@ -357,11 +346,15 @@ async def batch_process(file: UploadFile = File(...)):
         sentiment_results = [None] * len(dataframe)
         category_results = [None] * len(dataframe)
         if not has_dataset_sentiment or not has_dataset_category:
-            cleaned_comments = preprocessor.batch_preprocess(comments)
+            cleaned_comments = [preprocessor.clean_text(text) for text in comments]
             if not has_dataset_sentiment:
-                sentiment_results = sentiment_analyzer.batch_predict(cleaned_comments)
+                sentiment_results = await asyncio.to_thread(
+                    sentiment_analyzer.batch_predict, cleaned_comments
+                )
             if not has_dataset_category:
-                category_results = category_classifier.batch_predict(cleaned_comments)
+                category_results = await asyncio.to_thread(
+                    category_classifier.batch_predict, cleaned_comments
+                )
 
         label_source = (
             "dataset"
@@ -501,16 +494,13 @@ async def chat(request: ChatRequest):
                 context_parts.append(f"Tahun {year}: {total} komentar")
             context = "\n".join(context_parts)
         else:
-            context = "Belum ada data umpan balik yang diimpor."
+            context = "Total komentar: 0\nBelum ada data umpan balik yang diimpor."
 
-        cleaned_text = preprocessor.preprocess(request.message)
-        sentiment_result = sentiment_analyzer.predict(cleaned_text)
-        category_result = category_classifier.predict(cleaned_text)
+        sentiment_result, category_result = await asyncio.to_thread(_analyze_text, request.message)
         response = await query_lm_studio(
             request.message,
             context,
             sentiment_result["sentiment"],
-            category_result["category"],
         )
         summary_card = None
         sources = ["Dashboard"] if stats.total_comments else []
@@ -540,9 +530,9 @@ async def chat(request: ChatRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-async def query_lm_studio(message: str, context: str, sentiment: str, category: str) -> str:
+async def query_lm_studio(message: str, context: str, sentiment: str) -> str:
     base_url = os.getenv("LM_STUDIO_BASE_URL", "http://localhost:1234/v1").rstrip("/")
-    model = os.getenv("LM_STUDIO_MODEL", "recursivesi/flint")
+    model = os.getenv("LM_STUDIO_MODEL") or DEFAULT_CHAT_MODEL
     payload = json.dumps({
         "model": model,
         "messages": [
@@ -551,17 +541,19 @@ async def query_lm_studio(message: str, context: str, sentiment: str, category: 
                 "content": (
                     "Anda adalah asisten analisis umpan balik mahasiswa Politeknik Caltex Riau. "
                     "Jawab dalam bahasa Indonesia dengan ringkas dan jelas. Gunakan hanya data "
-                    "konteks berikut untuk menjawab pertanyaan tentang statistik; jangan mengarang "
-                    "angka. Jika informasi tidak ada di konteks, nyatakan keterbatasannya. Untuk "
-                    "komentar mahasiswa, tanggapi dengan empati dan sesuaikan nada jawaban dengan "
-                    "hasil klasifikasi sentimen teks. Sentimen ditentukan dari teks, bukan dari foto.\n\n"
-                    f"Hasil analisis teks: sentimen={sentiment}; kategori={category}.\n\n"
+                    "konteks berikut untuk menjawab pertanyaan statistik. "
+                    "Ikuti cakupan kategori dan tahun yang disebutkan dalam pertanyaan. "
+                    "Untuk pertanyaan umum tentang jumlah komentar, gunakan total seluruh dashboard. "
+                    "Jika informasi tidak ada di konteks, nyatakan keterbatasannya. "
+                    "Untuk tanggapan terhadap komentar mahasiswa, gunakan nada yang empatik "
+                    f"dan pertimbangkan sentimen teks ({sentiment}).\n\n"
                     f"Konteks data dashboard:\n{context}"
                 ),
             },
             {"role": "user", "content": message},
         ],
         "temperature": 0.3,
+        "max_tokens": 384,
     }).encode("utf-8")
     req = Request(
         f"{base_url}/chat/completions",

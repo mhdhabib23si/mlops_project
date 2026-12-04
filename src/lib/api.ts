@@ -98,6 +98,7 @@ export interface FaceAnalysisResponse {
   model_emotion: string
   model_confidence: number
   adjusted_for_sad: boolean
+  probabilities?: Record<Sentiment, number>
 }
 
 class ApiClient {
@@ -162,10 +163,11 @@ class ApiClient {
     return this.request<CommentsPage>(`/api/comments?${params.toString()}`)
   }
 
-  async analyzeComment(text: string): Promise<CommentResponse> {
+  async analyzeComment(text: string, signal?: AbortSignal): Promise<CommentResponse> {
     return this.request<CommentResponse>('/api/analyze', {
       method: 'POST',
       body: JSON.stringify({ text }),
+      signal,
     })
   }
 

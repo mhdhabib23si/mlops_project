@@ -1,0 +1,6 @@
+services:
+  backend:
+    build:
+      args:
+        PYTORCH_VARIANT: cu124
+    gpus: all

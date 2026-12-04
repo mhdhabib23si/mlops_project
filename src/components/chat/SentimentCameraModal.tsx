@@ -103,7 +103,7 @@ export function SentimentCameraModal({
         <header className="modal-head">
           <div>
             <h2 id="sentiment-camera-title">Ambil Foto Wajah</h2>
-            <p>Posisikan wajah di tengah kamera. Foto digunakan untuk analisis ekspresi wajah.</p>
+            <p>Posisikan wajah di tengah kamera dan arahkan cahaya dari depan.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Tutup kamera">
             <IconClose />

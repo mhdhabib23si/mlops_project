@@ -1,133 +1,67 @@
-import torch
-from transformers import AutoTokenizer, AutoModelForSequenceClassification
-from typing import List, Dict
-import logging
 import os
-from dotenv import load_dotenv
 
-logger = logging.getLogger(__name__)
+import torch
+from model_runtime import TextClassifier, inference_device
 
-# Load environment variables
-load_dotenv()
+DEFAULT_MODEL = "MoritzLaurer/mDeBERTa-v3-base-mnli-xnli"
+CATEGORY_TOPICS = {
+    "Kemahasiswaan": "dukungan dan kegiatan mahasiswa",
+    "Keuangan": "layanan pembayaran kuliah",
+    "Sistem & TI": "jaringan Wi-Fi dan aplikasi kampus",
+    "Perpustakaan": "fasilitas dan koleksi perpustakaan",
+    "Kerjasama & Karir": "kesempatan magang dan pekerjaan",
+    "BAAK": "dokumen dan administrasi akademik",
+    "Sarana & Prasarana": "kondisi fasilitas fisik kampus",
+}
 
-class CategoryClassifier:
-    """
-    Klasifikasi kategori layanan menggunakan IndoBERT
-    Kategori: Kemahasiswaan, Keuangan, Sistem & TI, Perpustakaan, Kerjasama & Karir, BAAK, Sarana & Prasarana
-    """
 
-    CATEGORIES = [
-        'Kemahasiswaan',
-        'Keuangan',
-        'Sistem & TI',
-        'Perpustakaan',
-        'Kerjasama & Karir',
-        'BAAK',
-        'Sarana & Prasarana'
-    ]
+class CategoryClassifier(TextClassifier):
+    CATEGORIES = list(CATEGORY_TOPICS)
 
-    def __init__(self, model_name: str = None):
-        # Use IndoBERT for category classification (accessible, no token required)
-        self.model_name = model_name or "indobenchmark/indobert-base-p1"
-        self.tokenizer = None
-        self.model = None
+    def __init__(self, model_name: str | None = None):
+        device = inference_device("USE_CATEGORY_GPU", os.getenv("USE_LLM_GPU", "true"))
+        super().__init__(model_name or os.getenv("CATEGORY_MODEL") or DEFAULT_MODEL, device, 4)
+        self.hypotheses = [
+            f"Umpan balik ini membahas {topic}." for topic in CATEGORY_TOPICS.values()
+        ]
 
-        # Check GPU configuration
-        use_gpu = os.getenv('USE_LLM_GPU', 'true').lower() == 'true'
-        if use_gpu and torch.cuda.is_available():
-            self.device = torch.device("cuda")
-            logger.info(f"Using GPU for category classification: {torch.cuda.get_device_name(0)}")
-        else:
-            self.device = torch.device("cpu")
-            logger.info("Using CPU for category classification (slower but works without GPU)")
+    def _load_checkpoint(self) -> None:
+        tokenizer, model = self._read_checkpoint()
+        label_ids = {label.casefold(): index for label, index in model.config.label2id.items()}
+        entailment_id = label_ids.get("entailment")
+        if entailment_id not in range(model.config.num_labels):
+            raise ValueError("Checkpoint kategori harus berupa model NLI dengan label entailment.")
+        self.tokenizer = tokenizer
+        self.entailment_id = entailment_id
+        self.model = model.to(self.device).eval()
 
-        # Hugging Face token (optional)
-        self.hf_token = os.getenv('HF_TOKEN', '')
+    def _predict_batch(self, texts: list[str]) -> list[dict]:
+        label_count = len(self.hypotheses)
+        premises = [text for text in texts for _ in self.hypotheses]
+        inputs = self.tokenizer(
+            premises,
+            self.hypotheses * len(texts),
+            return_tensors="pt",
+            truncation="only_first",
+            max_length=512,
+            padding=True,
+        ).to(self.device)
 
-    def load_model(self):
-        """
-        Load model IndoBERT untuk klasifikasi kategori
-        """
-        try:
-            logger.info(f"Loading model: {self.model_name}")
+        with torch.inference_mode():
+            logits = self.model(**inputs).logits[:, self.entailment_id]
+            scores = logits.float().reshape(len(texts), label_count).softmax(dim=-1)
+            confidence, labels = scores.max(dim=-1)
 
-            # Prepare kwargs for tokenizer
-            tokenizer_kwargs = {}
-            if self.hf_token:
-                tokenizer_kwargs['token'] = self.hf_token
-
-            self.tokenizer = AutoTokenizer.from_pretrained(
-                self.model_name,
-                **tokenizer_kwargs
-            )
-
-            # Prepare kwargs for model
-            model_kwargs = {
-                'num_labels': len(self.CATEGORIES),
+        return [
+            {
+                "category": self.CATEGORIES[label],
+                "confidence": score,
+                "method": "zero-shot-nli",
             }
+            for label, score in zip(labels.tolist(), confidence.tolist())
+        ]
 
-            if self.hf_token:
-                model_kwargs['token'] = self.hf_token
-
-            self.model = AutoModelForSequenceClassification.from_pretrained(
-                self.model_name,
-                **model_kwargs
-            )
-            self.model.to(self.device)
-            self.model.eval()
-            logger.info("Model loaded successfully")
-        except Exception as e:
-            logger.error(f"Error loading model: {e}")
-            logger.warning("Using rule-based classification as fallback")
-
-    def predict(self, text: str) -> Dict[str, any]:
-        """
-        Prediksi kategori untuk satu teks
-        """
-        if self.model is None:
-            return self._rule_based_category(text)
-
-        try:
-            inputs = self.tokenizer(
-                text,
-                return_tensors="pt",
-                truncation=True,
-                max_length=512,
-                padding=True
-            ).to(self.device)
-
-            with torch.no_grad():
-                outputs = self.model(**inputs)
-                predictions = torch.nn.functional.softmax(outputs.logits, dim=-1)
-                confidence, predicted = torch.max(predictions, dim=1)
-
-            predicted_index = predicted.item()
-            predicted_category = self.CATEGORIES[predicted_index] if predicted_index < len(self.CATEGORIES) else self.CATEGORIES[0]
-
-            return {
-                "category": predicted_category,
-                "confidence": confidence.item(),
-                "method": "indobert"
-            }
-        except Exception as e:
-            logger.error(f"Error in category prediction: {e}")
-            return self._rule_based_category(text)
-
-    def batch_predict(self, texts: List[str]) -> List[Dict[str, any]]:
-        """
-        Prediksi kategori untuk batch teks
-        """
-        results = []
-        for text in texts:
-            results.append(self.predict(text))
-        return results
-
-
-
-    def _rule_based_category(self, text: str) -> Dict[str, any]:
-        """
-        Fallback rule-based category classification
-        """
+    def _rule_based(self, text: str) -> dict:
         keywords = {
             'Kemahasiswaan': ['mahasiswa', 'ukm', 'organisasi', 'orientasi', 'beasiswa', 'pendampingan'],
             'Keuangan': ['pembayaran', 'ukt', 'cicilan', 'biaya', 'uang', 'cicilan', 'keuangan'],
@@ -135,25 +69,20 @@ class CategoryClassifier:
             'Perpustakaan': ['buku', 'perpustakaan', 'jurnal', 'ruang baca', 'pustaka', 'referensi'],
             'Kerjasama & Karir': ['kerja', 'magang', 'industri', 'karir', 'bursa', 'lowongan', 'visit'],
             'BAAK': ['surat', 'transkrip', 'akademik', 'administrasi', 'krs', 'cuti', 'baak'],
-            'Sarana & Prasarana': ['fasilitas', 'ruang', 'kelas', 'ac', 'kursi', 'bangunan', 'parkir', 'toilet']
+            'Sarana & Prasarana': ['fasilitas', 'ruang', 'kelas', 'ac', 'kursi', 'bangunan', 'parkir', 'toilet'],
         }
-
         text_lower = text.lower()
-        scores = {}
-
-        for category, words in keywords.items():
-            score = sum(1 for word in words if word in text_lower)
-            scores[category] = score
-
-        predicted = max(scores, key=scores.get) if scores else "Sistem & TI"
-        confidence = 0.6 + (scores[predicted] * 0.05) if scores[predicted] > 0 else 0.5
-        confidence = min(confidence, 0.85)
-
+        scores = {
+            category: sum(word in text_lower for word in words)
+            for category, words in keywords.items()
+        }
+        category = max(scores, key=scores.__getitem__)
+        matches = scores[category]
         return {
-            "category": predicted,
-            "confidence": confidence,
-            "method": "rule-based"
+            "category": category,
+            "confidence": min(0.6 + matches * 0.05, 0.85) if matches else 0.5,
+            "method": "rule-based",
         }
 
-# Initialize global instance
+
 category_classifier = CategoryClassifier()

@@ -19,7 +19,7 @@ export function ChatbotPage() {
 
       <footer className="page-foot">
         <span>Politeknik Caltex Riau · Analisis Umpan Balik Mahasiswa</span>
-        <span>IndoBERT · LLaMA 3 8B Instruct</span>
+        <span>LM Studio</span>
       </footer>
     </div>
   )

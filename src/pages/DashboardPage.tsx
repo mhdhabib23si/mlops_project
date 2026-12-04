@@ -465,7 +465,6 @@ export function DashboardPage() {
 
       <footer className="page-foot">
         <span>Politeknik Caltex Riau · Analisis Umpan Balik Mahasiswa</span>
-        <span>IndoBERT · LLaMA 3 8B Instruct</span>
       </footer>
 
       {showUpload && <UploadModal onClose={() => setShowUpload(false)} />}
