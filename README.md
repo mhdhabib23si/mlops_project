@@ -97,16 +97,19 @@ Jika ID API berbeda, set `LM_STUDIO_MODEL` di `.env` root untuk Docker atau di
 ### Alur umpan balik pengguna dan chatbot admin
 
 Pengguna umum wajib mengambil foto melalui kamera sebelum dapat mengirim umpan balik. Foto
-dikirim sementara ke backend untuk analisis ekspresi wajah, lalu komentar dianalisis untuk
-sentimen teks dan kategori layanan. Foto tidak disimpan permanen. Pengguna tidak menggunakan
-chatbot; chatbot analisis hanya tersedia di area admin. Hasil analisis dari form publik saat ini
-hanya ditampilkan dan belum disimpan sebagai data umpan balik.
+digabungkan dengan frame twibbon PCRSURVEI berasio 4:3, lalu dikirim sementara ke backend
+untuk analisis ekspresi wajah. Komentar dianalisis untuk sentimen teks dan kategori layanan.
+Foto tidak disimpan permanen. Pengguna tidak menggunakan chatbot; chatbot analisis hanya
+tersedia di area admin. Hasil analisis dari form publik saat ini hanya ditampilkan dan belum
+disimpan sebagai data umpan balik.
 
-Foto dari kamera tampil polos dengan label ekspresi Negatif, Netral, atau Positif.
+Twibbon `public/images/pcr-survei-twibbon.png` ditampilkan di atas pratinjau kamera dan
+digabungkan ke foto saat diambil; bagian tengah transparan agar wajah terlihat. Foto
+ditampilkan bersama label ekspresi Negatif, Netral, atau Positif.
 Setelah **Analisis Umpan Balik**, browser menyesuaikan ekspresi pada pratinjau dengan
 sentimen teks dan menambahkan efek transparan sehingga latar foto masih terlihat.
-Tombol **Lihat Foto Asli** mengembalikan foto polos. Browser membuat pratinjau dengan
-MediaPipe Face Landmarker, Canvas, dan CSS.
+Tombol **Lihat Foto Asli** mengembalikan foto bertwibbon tanpa efek ekspresi. Browser
+membuat pratinjau dengan MediaPipe Face Landmarker, Canvas, dan CSS.
 Bobot Face Landmarker disajikan dari `public/models/face_landmarker.task` dengan
 lisensi [Apache 2.0](public/models/LICENSE.txt).
 [MediaPipe Face Landmarker](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCamera, IconClose } from '../ui/Icons'
 
+const TWIBBON_SRC = '/images/pcr-survei-twibbon.png'
+
 export function SentimentCameraModal({
   onClose,
   onPhotoCaptured,
@@ -14,6 +16,7 @@ export function SentimentCameraModal({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
+  const twibbonRef = useRef<HTMLImageElement>(null)
 
   useEffect(() => {
     if (videoRef.current && stream) {
@@ -69,18 +72,52 @@ export function SentimentCameraModal({
       return
     }
 
+    const twibbon = twibbonRef.current
+    if (!twibbon?.complete || !twibbon.naturalWidth || !twibbon.naturalHeight) {
+      setError('Twibbon belum siap. Tunggu sebentar, lalu coba lagi.')
+      return
+    }
+
+    const targetAspectRatio = twibbon.naturalWidth / twibbon.naturalHeight
+    const sourceAspectRatio = video.videoWidth / video.videoHeight
+    let sourceX = 0
+    let sourceY = 0
+    let sourceWidth = video.videoWidth
+    let sourceHeight = video.videoHeight
+
+    if (sourceAspectRatio > targetAspectRatio) {
+      sourceWidth = video.videoHeight * targetAspectRatio
+      sourceX = (video.videoWidth - sourceWidth) / 2
+    } else {
+      sourceHeight = video.videoWidth / targetAspectRatio
+      sourceY = (video.videoHeight - sourceHeight) / 2
+    }
+
     const canvas = document.createElement('canvas')
-    canvas.width = video.videoWidth
-    canvas.height = video.videoHeight
+    canvas.width = Math.round(sourceWidth)
+    canvas.height = Math.round(sourceHeight)
     const context = canvas.getContext('2d')
     if (!context) {
       setError('Foto tidak dapat diproses oleh browser ini.')
       return
     }
 
+    context.save()
     context.translate(canvas.width, 0)
     context.scale(-1, 1)
-    context.drawImage(video, 0, 0, canvas.width, canvas.height)
+    context.drawImage(
+      video,
+      sourceX,
+      sourceY,
+      sourceWidth,
+      sourceHeight,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    )
+    context.restore()
+    context.drawImage(twibbon, 0, 0, canvas.width, canvas.height)
     setPhoto(canvas.toDataURL('image/jpeg', 0.9))
     stream.getTracks().forEach((track) => track.stop())
     setStream(null)
@@ -120,6 +157,15 @@ export function SentimentCameraModal({
               <IconCamera size={36} />
               <span>Arahkan wajah ke tengah kamera</span>
             </div>
+          )}
+          {!photo && (
+            <img
+              ref={twibbonRef}
+              className="sentiment-camera-twibbon"
+              src={TWIBBON_SRC}
+              alt=""
+              aria-hidden="true"
+            />
           )}
         </div>
 

@@ -820,18 +820,17 @@ a { color: inherit; }
 
 .chat-bubble {
   display: flex;
+  width: 100%;
   gap: 12px;
   margin-bottom: 20px;
 }
 
 .chat-bubble.bot {
-  flex-direction: row;
-  align-self: flex-start;
+  justify-content: flex-start;
 }
 
 .chat-bubble.user {
-  flex-direction: row-reverse;
-  align-self: flex-end;
+  justify-content: flex-end;
 }
 
 .avatar-bot {
@@ -847,10 +846,12 @@ a { color: inherit; }
 }
 
 .bubble-content {
+  min-width: 0;
   max-width: 70%;
   padding: 14px 18px;
   border-radius: 16px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .bubble-content.bot {
@@ -942,10 +943,15 @@ a { color: inherit; }
 .chat-analysis-label {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }
-.chat-analysis-label small { color: rgba(255, 255, 255, 0.82); }
+.chat-analysis-label .badge { flex: 0 0 auto; }
+.chat-analysis-label small {
+  color: rgba(255, 255, 255, 0.82);
+  overflow-wrap: anywhere;
+}
 
 .summary-card {
   display: flex;
@@ -1041,9 +1047,9 @@ a { color: inherit; }
   position: relative;
   display: grid;
   place-items: center;
-  width: 100%;
+  width: min(100%, 69.333vh);
   aspect-ratio: 4 / 3;
-  max-height: 52vh;
+  margin-inline: auto;
   overflow: hidden;
   border-radius: 12px;
   background: #102b33;
@@ -1062,6 +1068,14 @@ a { color: inherit; }
   object-fit: cover;
 }
 .sentiment-camera-video { transform: scaleX(-1); }
+.sentiment-camera-twibbon {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 .sentiment-photo-wrap { position: relative; width: 100%; height: 100%; overflow: hidden; }
 .sentiment-camera-note {
   margin: 12px 0;

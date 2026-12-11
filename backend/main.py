@@ -17,8 +17,12 @@ from preprocessing import TextPreprocessor, validate_dataframe, clean_dataframe
 from sentiment_model import sentiment_analyzer
 from category_model import category_classifier
 from facial_expression_model import facial_expression_analyzer
+from storage import clear_chat_session as clear_saved_chat_session
+from storage import create_chat_session as create_saved_chat_session
+from storage import get_chat_session as load_chat_session
+from storage import get_chat_sessions as load_chat_sessions
 from storage import get_comments as load_comments
-from storage import get_dashboard_stats, initialize_database, store_import
+from storage import get_dashboard_stats, initialize_database, store_chat_turn, store_import
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -27,6 +31,10 @@ logger = logging.getLogger(__name__)
 # Initialize preprocessor
 preprocessor = TextPreprocessor()
 DEFAULT_CHAT_MODEL = "qwen2.5-7b-instruct"
+ADMIN_CHAT_WELCOME_MESSAGE = (
+    "Halo! Saya adalah asisten AI Analisis Umpan Balik PCR. "
+    "Ada yang bisa saya bantu terkait data umpan balik mahasiswa?"
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -470,12 +478,33 @@ async def get_comments(
         logger.error(f"Error getting comments: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/api/chat/sessions")
+async def get_chat_sessions():
+    return load_chat_sessions(ADMIN_CHAT_WELCOME_MESSAGE)
+
+
+@app.post("/api/chat/sessions")
+async def create_chat_session():
+    return create_saved_chat_session(ADMIN_CHAT_WELCOME_MESSAGE)
+
+
+@app.put("/api/chat/sessions/{session_id}/clear")
+async def clear_chat_session(session_id: str):
+    session = clear_saved_chat_session(session_id, ADMIN_CHAT_WELCOME_MESSAGE)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sesi chat tidak ditemukan.")
+    return session
+
+
 @app.post("/api/chat")
 async def chat(request: ChatRequest):
     """
     Chat dengan model LM Studio menggunakan konteks data website
     """
     try:
+        if request.session_id and not load_chat_session(request.session_id):
+            raise HTTPException(status_code=404, detail="Sesi chat tidak ditemukan.")
+
         stats = await get_stats()
         if stats.total_comments:
             context_parts = [
@@ -514,7 +543,7 @@ async def chat(request: ChatRequest):
                 ),
             }
 
-        return ChatResponse(
+        chat_response = ChatResponse(
             message=response,
             sentiment=sentiment_result["sentiment"],
             category=category_result["category"],
@@ -522,6 +551,16 @@ async def chat(request: ChatRequest):
             summary_card=summary_card,
             sources=sources
         )
+        if request.session_id and not store_chat_turn(
+            request.session_id,
+            request.message,
+            chat_response.message,
+            chat_response.sentiment,
+            chat_response.category,
+            chat_response.summary_card,
+        ):
+            raise HTTPException(status_code=404, detail="Sesi chat tidak ditemukan.")
+        return chat_response
 
     except HTTPException:
         raise

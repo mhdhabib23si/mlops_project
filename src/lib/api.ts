@@ -91,6 +91,28 @@ export interface ChatResponse {
   sources?: string[]
 }
 
+export interface ChatHistoryMessage {
+  id: string
+  session_id: string
+  sender: 'user' | 'bot'
+  content: string
+  timestamp: string
+  summary_card: {
+    title: string
+    description: string
+  } | null
+  sentiment: Sentiment | null
+  category: ServiceCategory | null
+}
+
+export interface ChatHistorySession {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  messages: ChatHistoryMessage[]
+}
+
 export interface FaceAnalysisResponse {
   emotion: string
   sentiment: 'Positif' | 'Netral' | 'Negatif'
@@ -212,6 +234,23 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ message, session_id: sessionId }),
     })
+  }
+
+  async getChatSessions(): Promise<ChatHistorySession[]> {
+    return this.request<ChatHistorySession[]>('/api/chat/sessions')
+  }
+
+  async createChatSession(): Promise<ChatHistorySession> {
+    return this.request<ChatHistorySession>('/api/chat/sessions', {
+      method: 'POST',
+    })
+  }
+
+  async clearChatSession(sessionId: string): Promise<ChatHistorySession> {
+    return this.request<ChatHistorySession>(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/clear`,
+      { method: 'PUT' },
+    )
   }
 
   async analyzeFace(image: Blob): Promise<FaceAnalysisResponse> {

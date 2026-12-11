@@ -8,6 +8,7 @@ import { apiClient } from '../../lib/api'
 export function ChatPanel({ mode = 'admin' }: { mode?: 'admin' | 'user' }) {
   const {
     messages,
+    historyLoading,
     addMessage,
     updateMessageAnalysis,
     clearCurrentChat,
@@ -29,7 +30,7 @@ export function ChatPanel({ mode = 'admin' }: { mode?: 'admin' | 'user' }) {
   }, [messages])
 
   const handleSend = async () => {
-    if (!input.trim() || loading) return
+    if (!input.trim() || loading || historyLoading || !activeSessionId) return
 
     const messageId = addMessage(input, 'user')
     setInput('')
@@ -85,7 +86,12 @@ export function ChatPanel({ mode = 'admin' }: { mode?: 'admin' | 'user' }) {
               Ganti Foto
             </button>
           )}
-          <button type="button" className="ghost-btn" onClick={clearCurrentChat}>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => void clearCurrentChat()}
+            disabled={historyLoading || !activeSessionId}
+          >
             <IconRotateCcw size={16} />
             Bersihkan Chat
           </button>
@@ -110,8 +116,14 @@ export function ChatPanel({ mode = 'admin' }: { mode?: 'admin' | 'user' }) {
             onKeyPress={handleKeyPress}
             placeholder="Tulis komentar atau pertanyaan Anda..."
             className="chat-input"
+            disabled={historyLoading || !activeSessionId}
           />
-          <button type="button" className="send-btn" onClick={handleSend} disabled={!input.trim() || loading}>
+          <button
+            type="button"
+            className="send-btn"
+            onClick={handleSend}
+            disabled={!input.trim() || loading || historyLoading || !activeSessionId}
+          >
             <IconSend size={18} />
           </button>
         </div>

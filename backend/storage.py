@@ -1,5 +1,7 @@
 import os
+import json
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -58,6 +60,24 @@ def initialize_database() -> None:
                 source_label_method TEXT,
                 verification_status TEXT,
                 UNIQUE(import_id, source_row)
+            );
+
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+                sender TEXT NOT NULL CHECK (sender IN ('user', 'bot')),
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                sentiment TEXT,
+                category TEXT,
+                summary_card TEXT
             );
             """
         )
@@ -131,6 +151,8 @@ def initialize_database() -> None:
                 ON feedback_comments(predicted_category);
             CREATE INDEX IF NOT EXISTS idx_feedback_comments_sentiment
                 ON feedback_comments(sentiment);
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_session
+                ON chat_messages(session_id, id);
             """
         )
 
@@ -322,3 +344,185 @@ def get_dashboard_stats(
         "yearly_sentiment": yearly_sentiment,
         "category_stats": list(categories.values()),
     }
+
+
+def _chat_session_payload(
+    connection: sqlite3.Connection,
+    session: sqlite3.Row,
+) -> dict[str, Any]:
+    messages = connection.execute(
+        """
+        SELECT id, session_id, sender, content, created_at, sentiment, category, summary_card
+        FROM chat_messages
+        WHERE session_id = ?
+        ORDER BY id
+        """,
+        (session["id"],),
+    ).fetchall()
+    return {
+        "id": session["id"],
+        "title": session["title"],
+        "created_at": session["created_at"],
+        "updated_at": session["updated_at"],
+        "messages": [
+            {
+                "id": str(message["id"]),
+                "session_id": message["session_id"],
+                "sender": message["sender"],
+                "content": message["content"],
+                "timestamp": message["created_at"],
+                "sentiment": message["sentiment"],
+                "category": message["category"],
+                "summary_card": (
+                    json.loads(message["summary_card"])
+                    if message["summary_card"]
+                    else None
+                ),
+            }
+            for message in messages
+        ],
+    }
+
+
+def get_chat_sessions(welcome_message: str) -> list[dict[str, Any]]:
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if not connection.execute("SELECT 1 FROM chat_sessions LIMIT 1").fetchone():
+            session_id = str(uuid.uuid4())
+            connection.execute(
+                "INSERT INTO chat_sessions (id, title) VALUES (?, ?)",
+                (session_id, "Percakapan Baru"),
+            )
+            connection.execute(
+                """
+                INSERT INTO chat_messages (session_id, sender, content)
+                VALUES (?, 'bot', ?)
+                """,
+                (session_id, welcome_message),
+            )
+        sessions = connection.execute(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions "
+            "ORDER BY updated_at DESC, rowid DESC"
+        ).fetchall()
+        return [_chat_session_payload(connection, session) for session in sessions]
+
+
+def create_chat_session(welcome_message: str) -> dict[str, Any]:
+    session_id = str(uuid.uuid4())
+    with _connect() as connection:
+        connection.execute(
+            "INSERT INTO chat_sessions (id, title) VALUES (?, ?)",
+            (session_id, "Percakapan Baru"),
+        )
+        connection.execute(
+            """
+            INSERT INTO chat_messages (session_id, sender, content)
+            VALUES (?, 'bot', ?)
+            """,
+            (session_id, welcome_message),
+        )
+        session = connection.execute(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return _chat_session_payload(connection, session)
+
+
+def get_chat_session(session_id: str) -> Optional[dict[str, Any]]:
+    with _connect() as connection:
+        session = connection.execute(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return _chat_session_payload(connection, session) if session else None
+
+
+def clear_chat_session(
+    session_id: str,
+    welcome_message: str,
+) -> Optional[dict[str, Any]]:
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        session = connection.execute(
+            "SELECT id FROM chat_sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        if not session:
+            return None
+
+        connection.execute(
+            "DELETE FROM chat_messages WHERE session_id = ?", (session_id,)
+        )
+        connection.execute(
+            """
+            INSERT INTO chat_messages (session_id, sender, content)
+            VALUES (?, 'bot', ?)
+            """,
+            (session_id, welcome_message),
+        )
+        connection.execute(
+            "UPDATE chat_sessions SET updated_at = "
+            "strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+            (session_id,),
+        )
+        updated_session = connection.execute(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return _chat_session_payload(connection, updated_session)
+
+
+def store_chat_turn(
+    session_id: str,
+    user_message: str,
+    assistant_message: str,
+    sentiment: str,
+    category: str,
+    summary_card: Optional[dict[str, str]] = None,
+) -> bool:
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        session = connection.execute(
+            "SELECT id FROM chat_sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        if not session:
+            return False
+
+        user_message_count = connection.execute(
+            """
+            SELECT COUNT(*) FROM chat_messages
+            WHERE session_id = ? AND sender = 'user'
+            """,
+            (session_id,),
+        ).fetchone()[0]
+        if user_message_count == 0:
+            title = " ".join(user_message.split())
+            title = title[:40] + ("..." if len(title) > 40 else "")
+            connection.execute(
+                "UPDATE chat_sessions SET title = ? WHERE id = ?",
+                (title or "Percakapan Baru", session_id),
+            )
+
+        connection.execute(
+            """
+            INSERT INTO chat_messages (session_id, sender, content, sentiment, category)
+            VALUES (?, 'user', ?, ?, ?)
+            """,
+            (session_id, user_message, sentiment, category),
+        )
+        connection.execute(
+            """
+            INSERT INTO chat_messages (session_id, sender, content, summary_card)
+            VALUES (?, 'bot', ?, ?)
+            """,
+            (
+                session_id,
+                assistant_message,
+                json.dumps(summary_card, ensure_ascii=False) if summary_card else None,
+            ),
+        )
+        connection.execute(
+            "UPDATE chat_sessions SET updated_at = "
+            "strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+            (session_id,),
+        )
+        return True

@@ -144,6 +144,47 @@ class FeedbackStorageTests(unittest.TestCase):
         self.assertEqual(comments[0]["confidence"], 0.75)
         self.assertEqual(comments[0]["label_source"], "model")
 
+    def test_chat_history_survives_reload_and_can_be_cleared(self):
+        sessions = storage.get_chat_sessions("Selamat datang")
+        session_id = sessions[0]["id"]
+
+        stored = storage.store_chat_turn(
+            session_id,
+            "Bagaimana kondisi layanan?",
+            "Layanan perlu ditinjau.",
+            "Netral",
+            "BAAK",
+            {"title": "Statistik Data", "description": "10 komentar"},
+        )
+        reloaded = storage.get_chat_session(session_id)
+
+        self.assertTrue(stored)
+        self.assertEqual(reloaded["title"], "Bagaimana kondisi layanan?")
+        self.assertEqual(
+            [message["sender"] for message in reloaded["messages"]],
+            ["bot", "user", "bot"],
+        )
+        self.assertEqual(reloaded["messages"][1]["sentiment"], "Netral")
+        self.assertEqual(
+            reloaded["messages"][2]["summary_card"]["title"],
+            "Statistik Data",
+        )
+
+        cleared = storage.clear_chat_session(session_id, "Selamat datang")
+        self.assertEqual(len(cleared["messages"]), 1)
+        self.assertEqual(cleared["messages"][0]["content"], "Selamat datang")
+
+    def test_chat_turn_rejects_unknown_session(self):
+        stored = storage.store_chat_turn(
+            "missing-session",
+            "Pertanyaan",
+            "Jawaban",
+            "Netral",
+            "BAAK",
+        )
+
+        self.assertFalse(stored)
+
 
 if __name__ == "__main__":
     unittest.main()
